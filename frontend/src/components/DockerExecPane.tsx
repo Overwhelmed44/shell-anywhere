@@ -5,6 +5,12 @@ import { clearTerminal } from "../terminalBus";
 import TerminalPane from "../TerminalPane";
 import { errorText } from "../utils";
 import type { Theme } from "../types";
+import Dropdown from "./Dropdown";
+
+const shellOptions = [
+  { value: "sh", label: "sh" },
+  { value: "bash", label: "bash" },
+];
 
 type Props = {
   sessionId: string; containerId: string; name: string;
@@ -73,8 +79,8 @@ export default function DockerExecPane({ sessionId, containerId, name, active, f
   const live = connected && !state.closed && !state.pending;
   return <div className="docker-exec-panel">
     <div className="docker-exec-toolbar">
-      <label>Shell<select aria-label="Container shell" value={shell} disabled={state.pending || stopping || live}
-        onChange={(event) => setShell(event.target.value as "sh" | "bash")}><option value="sh">sh</option><option value="bash">bash</option></select></label>
+      <Dropdown className="docker-shell-picker" label="Shell" value={shell} options={shellOptions}
+        disabled={!active || state.pending || stopping || live} onChange={(value) => setShell(value as "sh" | "bash")} />
       {live ? <button className="docker-button tone-warning" disabled={stopping} onClick={() => void end()}><Square size={13} />End session</button>
         : <button className="docker-button" disabled={state.pending || !connected || stopping} onClick={() => setAttempt((old) => old + 1)}><RefreshCw size={13} />Reconnect</button>}
     </div>
