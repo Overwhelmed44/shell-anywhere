@@ -18,7 +18,6 @@ import (
 	"time"
 
 	msar "github.com/Overwhelmed44/msar/clients/go"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"github.com/zalando/go-keyring"
 )
 
@@ -385,7 +384,7 @@ func (a *App) BeginLogin() error {
 	if a.openAccountURL != nil {
 		a.openAccountURL(loginURL)
 	} else {
-		wailsruntime.BrowserOpenURL(a.ctx, loginURL)
+		a.OpenExternalLink(loginURL)
 	}
 
 	return nil

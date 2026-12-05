@@ -94,15 +94,15 @@ Authenticated API requests use the msar Go client. It captures issued access tok
 
 ## Development
 
-Requirements: Go 1.25+, Node.js 24+, GNU Make, Wails v2.17, and the [Wails v2 platform dependencies](https://v2.wails.io/docs/gettingstarted/installation/). macOS builds require Xcode Command Line Tools
+Requirements: Go 1.26+, Node.js 24+, GNU Make, Wails v3.0.0, and the [Wails platform dependencies](https://v3.wails.io/getting-started/installation/). macOS builds require Xcode Command Line Tools
 
 ```powershell
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
 npm --prefix frontend install
 make dev
 ```
 
-The `make dev` target defaults to the local platform at `https://oxee.localhost` and the local provider at `https://shell-aw.oxee.localhost/api`. The app connects `localhost` and `*.localhost` directly to `127.0.0.1`, preserving the hostname for HTTPS and Nginx routing and bypassing environment proxies for local addresses. No hosts-file entries are required for the app. The local platform and provider must be running on that computer. Existing environment overrides are preserved. If an older terminal exports `SHELLANYWHERE_OXEE_URL=https://localhost`, update it to `https://oxee.localhost`: the old address returns a `308` redirect
+Both `make dev` and `wails3 dev` default to the local platform at `https://oxee.localhost` and the local provider at `https://shell-aw.oxee.localhost/api`. The app connects `localhost` and `*.localhost` directly to `127.0.0.1`, preserving the hostname for HTTPS and Nginx routing and bypassing environment proxies for local addresses. No hosts-file entries are required for the app. The local platform and provider must be running on that computer. Existing environment overrides are preserved. If an older terminal exports `SHELLANYWHERE_OXEE_URL=https://localhost`, update it to `https://oxee.localhost`: the old address returns a `308` redirect
 
 ```powershell
 $env:SHELLANYWHERE_OXEE_URL = "https://oxee.localhost"
@@ -112,7 +112,7 @@ make dev
 
 Run `make build` to create the app for the current platform: `build/bin/ShellAnywhere.exe` on Windows, `build/bin/Shell Anywhere.app` on macOS, or `build/bin/ShellAnywhere` on Linux. Run `make frontend` for a browser-only preview with hot reload; SSH, SFTP, and local terminals require `make dev`
 
-On Ubuntu 24.04, install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev`, then use `make dev BUILD_TAGS=webkit2_41` or `make build BUILD_TAGS=webkit2_41`. Linux saved credentials use the desktop's Secret Service, such as GNOME Keyring; a working D-Bus session and keyring provider are required for saving passwords and account tokens
+On Ubuntu 24.04, install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev`, then use `make dev BUILD_TAGS=gtk3` or `make build BUILD_TAGS=gtk3`. Linux saved credentials use the desktop's Secret Service, such as GNOME Keyring; a working D-Bus session and keyring provider are required for saving passwords and account tokens
 
 macOS supports Intel and Apple Silicon on macOS 12+. The local terminal uses `$SHELL` when available, otherwise Zsh on macOS or Bash on Linux, with `/bin/sh` as the final fallback. Terminal copy/paste supports Command+C/Command+V on macOS as well as the Ctrl shortcuts
 
@@ -131,7 +131,7 @@ If WebView2 is missing, its bootstrapper downloads and installs the runtime, whi
 The installer does not bundle the provider service
 
 For Windows ARM64, run `make installer WINDOWS_PLATFORM=windows/arm64` to create `build/bin/ShellAnywhere-arm64-setup.exe`
-The equivalent direct command is `wails build -platform windows/amd64 -nsis -installscope user`
+The equivalent direct command is `node scripts/build-desktop.mjs installer windows/amd64`
 Product name, publisher, and version come from the `info` section in `wails.json`
 Keep the three-part version up to date when publishing a release
 

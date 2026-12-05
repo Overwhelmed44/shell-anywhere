@@ -49,7 +49,7 @@ jobs:
 
       - name: Install Wails and NSIS
         run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.0
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
           if ($LASTEXITCODE -ne 0) { throw 'Could not install Wails' }
           choco install nsis --yes --no-progress
           if ($LASTEXITCODE -ne 0) { throw 'Could not install NSIS' }
@@ -63,9 +63,9 @@ jobs:
 
       - name: Build Windows x64 and ARM64 installers
         run: |
-          wails build -platform windows/amd64,windows/arm64 -nsis -installscope user -ldflags "-X main.defaultOxeeURL=https://oxee.net -X main.appVersion=$env:RELEASE_TAG"
-          if ($LASTEXITCODE -ne 0) { throw 'Windows installer build failed' }
           foreach ($arch in @('amd64', 'arm64')) {
+            node scripts/build-desktop.mjs installer "windows/$arch"
+            if ($LASTEXITCODE -ne 0) { throw "Windows $arch installer build failed" }
             if (-not (Test-Path "build/bin/ShellAnywhere-$arch-setup.exe")) { throw "Missing $arch installer" }
           }
 
@@ -146,7 +146,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev desktop-file-utils xvfb xauth dbus-x11
-          echo 'BUILD_TAGS=webkit2_41' >> "$GITHUB_ENV"
+          echo 'BUILD_TAGS=gtk3' >> "$GITHUB_ENV"
 
       - name: Set the macOS deployment target
         if: matrix.os == 'macos'
@@ -157,14 +157,14 @@ jobs:
 
       - name: Install Wails
         run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.0
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
 
       - name: Build the desktop app
-        run: wails build -platform "$BUILD_PLATFORM" -tags "${BUILD_TAGS:-}" -ldflags "-X main.defaultOxeeURL=https://oxee.net -X main.appVersion=$RELEASE_TAG"
+        run: node scripts/build-desktop.mjs build "$BUILD_PLATFORM"
 
       - name: Test the application
         run: |

@@ -5,7 +5,9 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { promisify } from "node:util";
 import { build } from "vite";
 
@@ -15,11 +17,11 @@ const browser = process.env.BROWSER_BIN ?? (process.platform === "win32"
   ? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" : "");
 
 // Runs the actual extension and xterm inside the session's flex/grid hierarchy.
-async function checkLayout() {
+async function checkLayout(setTransport) {
   const id = "a".repeat(64);
   const resizes = [];
   let execStarts = 0;
-  window.go = { main: { App: {
+  const backend = {
     GetDockerOverview: async () => ({ status: "ready", version: "27", name: "test-server", warning: "", containers: [
       { id, name: "api", state: "running", status: "Up 3 hours", ports: "8080/tcp" },
     ] }),
@@ -32,7 +34,12 @@ async function checkLayout() {
     StartDockerExec: async () => { execStarts++; return "docker-exec"; },
     ResizeSession: async (_id, rows, cols) => { resizes.push({ rows, cols }); },
     WriteSession: async () => {}, DisconnectSession: async () => {},
-  } } };
+  };
+  setTransport({
+    async call(_object, _method, _window, { methodName, args }) {
+      return backend[methodName.split(".").at(-1)](...args);
+    },
+  });
   const h = React.createElement;
   function Fixture() {
     const [view, setView] = React.useState("extension");
@@ -111,26 +118,50 @@ test("Docker details and logs scroll, and the real exec terminal fits full and s
   const entry = join(directory, "entry.mjs");
   writeFileSync(entry, `import React from 'react';
     import { createRoot } from 'react-dom/client';
+    import { setTransport } from '@wailsio/runtime';
     import DockerExtension from ${source("components/DockerExtension.tsx")};
     import SSHWorkspace from ${source("components/SSHWorkspace.tsx")};
     import { pushTerminalData } from ${source("terminalBus.ts")};
     import ${source("index.css")}; import ${source("App.css")}; import ${source("components/ServerExtensions.css")};
-    (${checkLayout.toString()})().then(results => {
+    (${checkLayout.toString()})(setTransport).then(results => {
       document.getElementById('result').textContent = encodeURIComponent(JSON.stringify(results));
     }).catch(error => { document.getElementById('result').textContent = encodeURIComponent(JSON.stringify([{issues:[error.message]}])); });`);
   const output = join(directory, "built");
   await build({ root, logLevel: "error", define: { "process.env.NODE_ENV": '"production"' },
-    resolve: { alias: [{ find: /^react$/, replacement: require.resolve("react") }, { find: /^react-dom\/client$/, replacement: require.resolve("react-dom/client") }] },
+    resolve: { alias: [{ find: /^react$/, replacement: require.resolve("react") }, { find: /^react-dom\/client$/, replacement: require.resolve("react-dom/client") }, { find: /^@wailsio\/runtime$/, replacement: require.resolve("@wailsio/runtime") }] },
     build: { outDir: output, emptyOutDir: true, cssCodeSplit: false,
       lib: { entry, name: "DockerLayoutTest", formats: ["iife"], fileName: () => "test.js" } },
   });
   const css = readdirSync(output).filter((name) => name.endsWith(".css")).map((name) => readFileSync(join(output, name), "utf8")).join("\n");
   const file = join(directory, "layout.html");
   writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>
-    <div id="fixture" style="width:1100px;height:700px"></div><output id="result" hidden></output><script src="built/test.js"></script></body></html>`);
-  const { stdout } = await promisify(execFile)(browser, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--no-sandbox",
-    "--disable-crash-reporter", `--user-data-dir=${join(directory, "profile")}`, "--window-size=1400,1000", "--virtual-time-budget=15000", "--dump-dom", pathToFileURL(file).href,
-  ], { windowsHide: true, timeout: 25000, maxBuffer: 2 * 1024 * 1024 });
+    <div id="fixture" style="width:1100px;height:700px"></div><output id="result" hidden></output><script>
+      window.chrome.webview = { postMessage() {} };
+      window.addEventListener('error', event => {
+        document.getElementById('result').textContent = encodeURIComponent(JSON.stringify([{issues:[event.message]}]));
+      });
+    </script><script src="built/test.js"></script></body></html>`);
+  const js = readFileSync(join(output, "test.js"));
+  const html = readFileSync(file);
+  const server = createServer((request, response) => {
+    if (request.url === "/built/test.js") {
+      response.setHeader("Content-Type", "text/javascript");
+      response.end(js);
+    } else {
+      response.setHeader("Content-Type", "text/html");
+      response.end(html);
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  let stdout;
+  try {
+    ({ stdout } = await promisify(execFile)(browser, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--no-sandbox",
+      "--disable-crash-reporter", `--user-data-dir=${join(directory, "profile")}`, "--window-size=1400,1000", "--virtual-time-budget=15000", "--dump-dom", "http://127.0.0.1:" + server.address().port + "/",
+    ], { windowsHide: true, timeout: 25000, maxBuffer: 2 * 1024 * 1024 }));
+  } finally {
+    server.close();
+  }
   const encoded = stdout.match(/<output id="result" hidden="">([^<]+)<\/output>/)?.[1];
   assert.ok(encoded, "Browser should report Docker layout measurements");
   const measurements = JSON.parse(decodeURIComponent(encoded));

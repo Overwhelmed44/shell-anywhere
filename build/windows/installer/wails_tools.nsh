@@ -1,4 +1,4 @@
-# DO NOT EDIT - Generated automatically by `wails build`
+# Installer helpers for the Shell Anywhere NSIS package
 
 !include "x64.nsh"
 !include "WinVer.nsh"

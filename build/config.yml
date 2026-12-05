@@ -1,0 +1,16 @@
+version: '3'
+dev_mode:
+  root_path: .
+  debounce: 1000
+  ignore:
+    dir: [.git, frontend, build, node_modules]
+    watched_extension: ["*.go"]
+    git_ignore: true
+  executes:
+    - cmd: node scripts/build-desktop.mjs dev
+      type: blocking
+    - cmd: npm --prefix frontend run dev
+      type: background
+    - cmd: node scripts/run-desktop-dev.mjs
+      type: primary
+      exit_policy: shutdown

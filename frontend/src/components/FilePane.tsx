@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpToLine, Check, ChevronRight, Code2, Copy, File, FileArchive, FileImage, FileText, Folder, FolderOpen, FolderPlus, HardDrive, Home, LayoutGrid, Link, List, LoaderCircle, Music2, Pencil, RefreshCw, Search, Upload, X } from "lucide-react";
 import { api, type FileEntry, type FileListing, type FileStorage } from "../api";
 import { copyText } from "../clipboard";
@@ -26,7 +26,7 @@ type Props = {
   selected: string[];
   showHidden: boolean;
   hoverPath?: string;
-  dropStyle: CSSProperties;
+  acceptsFileDrop: boolean;
   emptyDestination?: ReactNode;
   canTransfer: boolean;
   transferLabel: string;
@@ -55,7 +55,7 @@ function FileIcon({ entry }: { entry: FileEntry }) {
   </span>;
 }
 
-export default function FilePane({ side, sessionId, active, storageSessionId, title, subtitle, ready, disabled, busy, listing, loading, error, selected, showHidden, hoverPath, dropStyle, emptyDestination, canTransfer, transferLabel, dropLabel, onNavigate, onSelect, onCreateFolder, onBrowseLocal, onTransfer, onDragOver, onDragLeave, onDrop, onDragStart, onDragEnd, onDragScroll }: Props) {
+export default function FilePane({ side, sessionId, active, storageSessionId, title, subtitle, ready, disabled, busy, listing, loading, error, selected, showHidden, hoverPath, acceptsFileDrop, emptyDestination, canTransfer, transferLabel, dropLabel, onNavigate, onSelect, onCreateFolder, onBrowseLocal, onTransfer, onDragOver, onDragLeave, onDrop, onDragStart, onDragEnd, onDragScroll }: Props) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<FileSort>({ key: "name", descending: false });
   const [view, setView] = useState<"list" | "grid">("list");
@@ -496,7 +496,7 @@ export default function FilePane({ side, sessionId, active, storageSessionId, ti
         className="file-pane-body"
         data-file-session={sessionId}
         data-file-side={side}
-        style={dropStyle}
+        data-file-drop-target={acceptsFileDrop ? "" : undefined}
         onDragOver={(event) => {
           onDragOver(event);
           if (event.defaultPrevented) dragScroll.current?.update(event.clientX, event.clientY);

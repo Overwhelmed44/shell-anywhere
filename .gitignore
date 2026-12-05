@@ -3,6 +3,8 @@
 /frontend/node_modules/
 /frontend/dist/
 /frontend/wailsjs/
+/frontend/bindings/
+/shellanywhere_windows_*.syso
 /frontend/package.json.md5
 /.wails-template/
 /.qa-appdata/

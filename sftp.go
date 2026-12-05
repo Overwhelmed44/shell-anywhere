@@ -12,7 +12,6 @@ import (
 	"sync"
 
 	"github.com/pkg/sftp"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -179,18 +178,6 @@ func (a *App) ListSFTPFiles(id, directory string) (FileListing, error) {
 		return FileListing{}, err
 	}
 	return makeFileListing(directory, path.Dir(directory), items, path.Join), nil
-}
-
-func (a *App) ChooseLocalFolder() (string, error) {
-	return wailsruntime.OpenDirectoryDialog(a.ctx, wailsruntime.OpenDialogOptions{Title: "Choose local folder"})
-}
-
-func (a *App) ChooseUploadFiles() ([]string, error) {
-	files, err := wailsruntime.OpenMultipleFilesDialog(a.ctx, wailsruntime.OpenDialogOptions{Title: "Upload files"})
-	if files == nil {
-		files = []string{}
-	}
-	return files, err
 }
 
 func (a *App) CreateFileFolder(id, side, parent, name string) error {

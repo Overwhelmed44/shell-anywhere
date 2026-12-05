@@ -1,16 +1,9 @@
 import { isDesktop } from "./api";
-import {
-  ClipboardGetText,
-  ClipboardSetText,
-} from "../wailsjs/runtime/runtime";
+import { Clipboard } from "@wailsio/runtime";
 
 export async function copyText(text: string): Promise<void> {
   if (isDesktop) {
-    if (!(await ClipboardSetText(text))) {
-      throw new Error("Could not copy text");
-    }
-
-    return;
+    return Clipboard.SetText(text);
   }
 
   await navigator.clipboard.writeText(text);
@@ -18,7 +11,7 @@ export async function copyText(text: string): Promise<void> {
 
 export async function readClipboardText(): Promise<string> {
   if (isDesktop) {
-    return ClipboardGetText();
+    return Clipboard.Text();
   }
 
   return navigator.clipboard.readText();

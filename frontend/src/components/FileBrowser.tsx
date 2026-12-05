@@ -32,7 +32,6 @@ import SFTPDestination, { type FileDestination } from "./SFTPDestination";
 import FilePane, { fileDragType } from "./FilePane";
 import { sizeText } from "./fileBrowserUtils";
 import { errorText } from "../utils";
-import { OnFileDrop, OnFileDropOff } from "../../wailsjs/runtime/runtime";
 import "./FileBrowser.css";
 
 type Side = "right" | "left";
@@ -265,8 +264,10 @@ export default function FileBrowser({
 
   useEffect(() => {
     if (!active || (!connected && !destination?.connected)) return;
-    OnFileDrop((x, y, files) => externalDrop.current(x, y, files), true);
-    return () => OnFileDropOff();
+    return onEvent("files:dropped", (data) => {
+      const { x, y, files } = data as { x: number; y: number; files: string[] };
+      externalDrop.current(x, y, files);
+    });
   }, [active, connected, destination?.connected]);
 
   const browseLocal = async () => {
@@ -338,7 +339,7 @@ export default function FileBrowser({
       (!destination || destination.connected) && !busy && !conflict &&
       Boolean(panes.left.listing && panes.right.listing);
     const transferLabel = destination ? "Copy" : side === "left" ? "Download" : "Upload";
-    const dropStyle = { "--wails-drop-target": isRemote && active && !disabled && !busy && !conflict ? "drop" : "none" } as CSSProperties;
+    const acceptsFileDrop = isRemote && active && !disabled && !busy && !conflict;
     return (
       <FilePane
         key={side}
@@ -389,7 +390,7 @@ export default function FileBrowser({
         selected={selected[side]}
         showHidden={showHidden}
         hoverPath={hover?.side === side ? hover.path : undefined}
-        dropStyle={dropStyle}
+        acceptsFileDrop={acceptsFileDrop}
         canTransfer={Boolean(canTransfer)}
         transferLabel={transferLabel}
         dropLabel={destination ? "Copy" : side === "left" ? "Upload" : "Download"}

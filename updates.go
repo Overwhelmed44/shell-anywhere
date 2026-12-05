@@ -19,7 +19,6 @@ import (
 	"sync"
 	"time"
 
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/mod/semver"
 )
 
@@ -235,7 +234,7 @@ func (a *App) InstallUpdate() error {
 	if a.updates.quit != nil {
 		a.updates.quit()
 	} else {
-		wailsruntime.Quit(a.ctx)
+		a.quitDesktop()
 	}
 	return nil
 }

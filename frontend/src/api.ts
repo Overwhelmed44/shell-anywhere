@@ -1,3 +1,4 @@
+import { Call, Events } from "@wailsio/runtime";
 import type { LocalShell } from "./types";
 import type { ServerMetrics } from "./serverMetrics";
 import type { AppSettings } from "./settings";
@@ -222,35 +223,37 @@ type Backend = {
   DisconnectSession(id: string): Promise<void>;
 };
 
-type Runtime = {
-  EventsOn(name: string, callback: (data: unknown) => void): () => void;
+type NativeWebView = Window & {
+  chrome?: { webview?: { postMessage?: (message: string) => void } };
+  webkit?: { messageHandlers?: { external?: { postMessage?: (message: string) => void } } };
 };
 
-declare global {
-  interface Window {
-    go?: { main?: { App?: Backend } };
-    runtime?: Runtime;
-  }
-}
+const webview: NativeWebView = window;
 
-export const isDesktop = Boolean(window.go?.main?.App);
+// Wails adds its environment metadata after navigation. The native bridge is
+// available when the frontend starts and distinguishes the desktop from a preview.
+export const isDesktop =
+  typeof webview.chrome?.webview?.postMessage === "function" ||
+  typeof webview.webkit?.messageHandlers?.external?.postMessage === "function";
 
-function backend(): Backend {
-  const app = window.go?.main?.App;
-  if (!app) throw new Error("Open the desktop app to use SSH connections.");
-  return app;
+function call<Method extends keyof Backend>(
+  method: Method,
+  ...args: Parameters<Backend[Method]>
+): ReturnType<Backend[Method]> {
+  if (!isDesktop) throw new Error("Open the desktop app to use SSH connections.");
+  return Call.ByName(`main.App.${method}`, ...args) as ReturnType<Backend[Method]>;
 }
 
 export const api = {
-  getDockerOverview: (sessionId: string, includeMetrics: boolean) => backend().GetDockerOverview(sessionId, includeMetrics),
-  startDockerExec: (sessionId: string, id: string, shell: "sh" | "bash") => backend().StartDockerExec(sessionId, id, shell),
-  getDockerDetails: (sessionId: string, id: string) => backend().GetDockerDetails(sessionId, id),
-  getDockerLogs: (sessionId: string, id: string) => backend().GetDockerLogs(sessionId, id),
-  dockerContainerAction: (sessionId: string, id: string, action: DockerAction) => backend().DockerContainerAction(sessionId, id, action),
-  getServerMetrics: (sessionId: string) => backend().GetServerMetrics(sessionId),
-  getSettings: () => backend().GetSettings(),
-  saveSettings: (settings: AppSettings) => backend().SaveSettings(settings),
-  openExternalLink: (url: string) => backend().OpenExternalLink(url),
+  getDockerOverview: (sessionId: string, includeMetrics: boolean) => call("GetDockerOverview", sessionId, includeMetrics),
+  startDockerExec: (sessionId: string, id: string, shell: "sh" | "bash") => call("StartDockerExec", sessionId, id, shell),
+  getDockerDetails: (sessionId: string, id: string) => call("GetDockerDetails", sessionId, id),
+  getDockerLogs: (sessionId: string, id: string) => call("GetDockerLogs", sessionId, id),
+  dockerContainerAction: (sessionId: string, id: string, action: DockerAction) => call("DockerContainerAction", sessionId, id, action),
+  getServerMetrics: (sessionId: string) => call("GetServerMetrics", sessionId),
+  getSettings: () => call("GetSettings"),
+  saveSettings: (settings: AppSettings) => call("SaveSettings", settings),
+  openExternalLink: (url: string) => call("OpenExternalLink", url),
   connectSFTP: (
     workspaceId: string,
     hostId: string,
@@ -258,7 +261,8 @@ export const api = {
     passphrase: string,
     fingerprint = "",
   ) =>
-    backend().ConnectSFTP(
+    call(
+      "ConnectSFTP",
       workspaceId,
       hostId,
       password,
@@ -273,7 +277,8 @@ export const api = {
     passphrase: string,
     fingerprint = "",
   ) =>
-    backend().ReconnectSFTP(
+    call(
+      "ReconnectSFTP",
       sessionId,
       workspaceId,
       hostId,
@@ -281,18 +286,18 @@ export const api = {
       passphrase,
       fingerprint,
     ),
-  listLocalFiles: (path: string) => backend().ListLocalFiles(path),
-  getFileStorage: (sessionId: string, path: string) => backend().GetFileStorage(sessionId, path),
+  listLocalFiles: (path: string) => call("ListLocalFiles", path),
+  getFileStorage: (sessionId: string, path: string) => call("GetFileStorage", sessionId, path),
   listSFTPFiles: (sessionId: string, path: string) =>
-    backend().ListSFTPFiles(sessionId, path),
-  chooseLocalFolder: async () => (await backend().ChooseLocalFolder()) ?? "",
-  chooseUploadFiles: async () => (await backend().ChooseUploadFiles()) ?? [],
+    call("ListSFTPFiles", sessionId, path),
+  chooseLocalFolder: async () => (await call("ChooseLocalFolder")) ?? "",
+  chooseUploadFiles: async () => (await call("ChooseUploadFiles")) ?? [],
   createFileFolder: (
     sessionId: string,
     side: string,
     parent: string,
     name: string,
-  ) => backend().CreateFileFolder(sessionId, side, parent, name),
+  ) => call("CreateFileFolder", sessionId, side, parent, name),
   transferSFTP: (
     sessionId: string,
     id: string,
@@ -302,7 +307,8 @@ export const api = {
     overwrite: boolean,
     peerSessionId = "",
   ) =>
-    backend().TransferSFTP(
+    call(
+      "TransferSFTP",
       sessionId,
       id,
       direction,
@@ -312,33 +318,33 @@ export const api = {
       peerSessionId,
     ),
   cancelSFTPTransfer: (sessionId: string, id: string) =>
-    backend().CancelSFTPTransfer(sessionId, id),
-  getAppVersion: () => backend().GetAppVersion(),
-  getUpdateStatus: () => backend().GetUpdateStatus(),
-  installUpdate: () => backend().InstallUpdate(),
-  getAccount: () => backend().GetAccount(),
-  beginLogin: () => backend().BeginLogin(),
-  cancelLogin: () => backend().CancelLogin(),
-  logout: () => backend().Logout(),
-  getVaultStatus: () => backend().GetVaultStatus(),
+    call("CancelSFTPTransfer", sessionId, id),
+  getAppVersion: () => call("GetAppVersion"),
+  getUpdateStatus: () => call("GetUpdateStatus"),
+  installUpdate: () => call("InstallUpdate"),
+  getAccount: () => call("GetAccount"),
+  beginLogin: () => call("BeginLogin"),
+  cancelLogin: () => call("CancelLogin"),
+  logout: () => call("Logout"),
+  getVaultStatus: () => call("GetVaultStatus"),
   configureVaultSync: (password: string, direction = "") =>
-    backend().ConfigureVaultSync(password, direction),
-  syncVault: () => backend().SyncVault(),
-  pauseVaultSync: () => backend().PauseVaultSync(),
-  listHosts: () => backend().ListHosts(),
-  getHostPassword: (id: string) => backend().GetHostPassword(id),
-  getIdentityPassword: (id: string) => backend().GetIdentityPassword(id),
-  listGroups: () => backend().ListGroups(),
-  getWorkspace: () => backend().GetWorkspace(),
-  saveGroup: (group: Group) => backend().SaveGroup(group),
+    call("ConfigureVaultSync", password, direction),
+  syncVault: () => call("SyncVault"),
+  pauseVaultSync: () => call("PauseVaultSync"),
+  listHosts: () => call("ListHosts"),
+  getHostPassword: (id: string) => call("GetHostPassword", id),
+  getIdentityPassword: (id: string) => call("GetIdentityPassword", id),
+  listGroups: () => call("ListGroups"),
+  getWorkspace: () => call("GetWorkspace"),
+  saveGroup: (group: Group) => call("SaveGroup", group),
   saveIdentity: (identity: Identity, password: string, passphrase: string) =>
-    backend().SaveIdentity(identity, password, passphrase),
-  deleteIdentity: (id: string) => backend().DeleteIdentity(id),
-  createGroup: (name: string) => backend().CreateGroup(name),
-  deleteGroup: (name: string) => backend().DeleteGroup(name),
-  saveHost: (host: Host, password = "") => backend().SaveHost(host, password),
-  deleteHost: (id: string) => backend().DeleteHost(id),
-  chooseKey: () => backend().ChooseKey(),
+    call("SaveIdentity", identity, password, passphrase),
+  deleteIdentity: (id: string) => call("DeleteIdentity", id),
+  createGroup: (name: string) => call("CreateGroup", name),
+  deleteGroup: (name: string) => call("DeleteGroup", name),
+  saveHost: (host: Host, password = "") => call("SaveHost", host, password),
+  deleteHost: (id: string) => call("DeleteHost", id),
+  chooseKey: () => call("ChooseKey"),
   connectHost: (
     id: string,
     password: string,
@@ -346,7 +352,8 @@ export const api = {
     fingerprint = "",
     workspaceId = "personal",
   ) =>
-    backend().ConnectWorkspaceHost(
+    call(
+      "ConnectWorkspaceHost",
       workspaceId,
       id,
       password,
@@ -361,7 +368,8 @@ export const api = {
     fingerprint = "",
     workspaceId = "personal",
   ) =>
-    backend().ReconnectWorkspaceHost(
+    call(
+      "ReconnectWorkspaceHost",
       sessionId,
       workspaceId,
       hostId,
@@ -369,17 +377,17 @@ export const api = {
       passphrase,
       fingerprint,
     ),
-  getLocalShells: async () => backend().GetLocalShells(),
-  startLocalShell: (shell: LocalShell) => backend().StartLocalShell(shell),
-  writeSession: (id: string, data: string) => backend().WriteSession(id, data),
+  getLocalShells: async () => call("GetLocalShells"),
+  startLocalShell: (shell: LocalShell) => call("StartLocalShell", shell),
+  writeSession: (id: string, data: string) => call("WriteSession", id, data),
   resizeSession: (id: string, rows: number, columns: number) =>
-    backend().ResizeSession(id, rows, columns),
-  disconnectSession: (id: string) => backend().DisconnectSession(id),
+    call("ResizeSession", id, rows, columns),
+  disconnectSession: (id: string) => call("DisconnectSession", id),
 };
 
 export function onEvent(
   name: string,
   callback: (data: unknown) => void,
 ): () => void {
-  return window.runtime?.EventsOn(name, callback) ?? (() => {});
+  return isDesktop ? Events.On(name, (event) => callback(event.data)) : () => {};
 }

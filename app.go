@@ -17,15 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"github.com/zalando/go-keyring"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
-
-func (a *App) OpenExternalLink(url string) {
-	runtime.BrowserOpenURL(a.ctx, url)
-}
 
 type Host struct {
 	ID               string `json:"id"`
@@ -217,12 +212,6 @@ func (a *App) shutdown(ctx context.Context) {
 	for _, session := range locals {
 		session.close()
 	}
-}
-
-func (a *App) ChooseKey() (string, error) {
-	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Choose SSH private key",
-	})
 }
 
 type unknownHostKey struct {
@@ -467,14 +456,6 @@ type terminalWriter struct {
 func (w *terminalWriter) Write(p []byte) (int, error) {
 	w.app.emit("terminal:output", terminalEvent{SessionID: w.sessionID, Data: base64.StdEncoding.EncodeToString(p)})
 	return len(p), nil
-}
-
-func (a *App) emit(name string, data any) {
-	if a.eventSink != nil {
-		a.eventSink(name, data)
-		return
-	}
-	runtime.EventsEmit(a.ctx, name, data)
 }
 
 func (a *App) StartLocalShell(shell string) (string, error) {

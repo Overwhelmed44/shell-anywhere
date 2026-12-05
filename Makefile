@@ -1,11 +1,10 @@
-ifeq ($(OS),Windows_NT)
-WAILS ?= $(shell go env GOPATH)/bin/wails.exe
-else
-WAILS ?= $(shell go env GOPATH)/bin/wails
-endif
+WAILS ?= wails3
 NPM ?= npm
 WINDOWS_PLATFORM ?= windows/amd64
 BUILD_TAGS ?=
+
+export WAILS3 := $(WAILS)
+export BUILD_TAGS
 
 .PHONY: help dev build installer frontend
 
@@ -15,21 +14,14 @@ help:
 	@echo make installer - create the Windows setup executable
 	@echo make frontend  - run the browser-only frontend preview
 
-dev: export SHELLANYWHERE_OXEE_URL ?= https://oxee.localhost
-dev: export SHELLANYWHERE_PROVIDER_URL ?= https://shell-aw.oxee.localhost/api
 dev:
-ifeq ($(OS),Windows_NT)
-	powershell -NoProfile -Command "$$env:WAILS_DEV_ALLOWED_HOSTS = 'wails.localhost'; & '$(WAILS)' dev"
-else
-	WAILS_DEV_ALLOWED_HOSTS=wails.localhost "$(WAILS)" dev -tags "$(BUILD_TAGS)"
-endif
+	"$(WAILS)" dev -config build/config.yml -port 5173
 
 build:
-	"$(WAILS)" build -tags "$(BUILD_TAGS)"
+	node scripts/build-desktop.mjs build
 
 installer:
-	powershell -NoProfile -Command "if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { Write-Error 'Install NSIS and add makensis.exe to PATH before building the installer'; exit 1 }"
-	"$(WAILS)" build -platform $(WINDOWS_PLATFORM) -nsis -installscope user
+	node scripts/build-desktop.mjs installer $(WINDOWS_PLATFORM)
 
 frontend:
 	$(NPM) --prefix frontend run dev
