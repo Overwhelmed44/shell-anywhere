@@ -39,7 +39,7 @@ install -m 644 "$project/build/appicon.png" "$package/usr/share/pixmaps/shell-an
 install -m 644 "$project/LICENSE" "$package/usr/share/doc/shell-anywhere/copyright"
 cat > "$package/DEBIAN/control" <<EOF
 Package: shell-anywhere
-Version: ${version/-/~}
+Version: ${version/-/\~}
 Section: net
 Priority: optional
 Architecture: $arch

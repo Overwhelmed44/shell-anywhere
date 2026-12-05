@@ -157,7 +157,11 @@ jobs:
 
       - name: Install Wails
         run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
+          tags=()
+          if [[ -n "${BUILD_TAGS:-}" ]]; then
+            tags=(-tags "$BUILD_TAGS")
+          fi
+          go install "${tags[@]}" github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Install frontend dependencies
