@@ -5,6 +5,9 @@ import type { AppSettings } from "./settings";
 import type { DockerOverview, DockerDetails, DockerLogs, DockerAction } from "./docker";
 
 export type LocalShellOption = { id: LocalShell; name: string };
+export type MCPSettings = { enabled: boolean; autoApprove: boolean; hiddenHosts: string[] };
+export type MCPStatus = { settings: MCPSettings; executable: string; error: string };
+export type MCPSession = { id: string; host: Host; client: string };
 
 export type Host = {
   id: string;
@@ -114,6 +117,10 @@ export type VaultStatus = {
 };
 
 type Backend = {
+  GetMCPSettings(): Promise<MCPStatus>;
+  SaveMCPSettings(settings: MCPSettings): Promise<void>;
+  RegisterCodexMCP(): Promise<void>;
+  ResolveMCPRequest(id: string, allow: boolean): Promise<void>;
   GetSettings(): Promise<AppSettings>;
   SaveSettings(settings: AppSettings): Promise<AppSettings>;
   OpenExternalLink(url: string): Promise<void>;
@@ -245,6 +252,10 @@ function call<Method extends keyof Backend>(
 }
 
 export const api = {
+  getMCPSettings: () => call("GetMCPSettings"),
+  saveMCPSettings: (settings: MCPSettings) => call("SaveMCPSettings", settings),
+  registerCodexMCP: () => call("RegisterCodexMCP"),
+  resolveMCPRequest: (id: string, allow: boolean) => call("ResolveMCPRequest", id, allow),
   getDockerOverview: (sessionId: string, includeMetrics: boolean) => call("GetDockerOverview", sessionId, includeMetrics),
   startDockerExec: (sessionId: string, id: string, shell: "sh" | "bash") => call("StartDockerExec", sessionId, id, shell),
   getDockerDetails: (sessionId: string, id: string) => call("GetDockerDetails", sessionId, id),

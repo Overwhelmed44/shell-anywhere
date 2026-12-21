@@ -5,6 +5,7 @@ import {
   isDesktop,
   onEvent,
   type Host,
+  type MCPSession,
   type AccountAction,
   type AccountStatus,
   type VaultStatus,
@@ -97,6 +98,8 @@ function App() {
   const [hosts, setHosts] = useState<Host[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [requests, setRequests] = useState<MCPSession[]>([]);
+  const request = requests[0];
   const [activeSession, setActiveSession] = useState<string | null>(null);
   const [splitGroups, setSplitGroups] = useState<SplitGroup[]>([]);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
@@ -194,6 +197,18 @@ function App() {
         })
         .catch((reason) => setToast(errorText(reason)));
     }
+    const offRequest = onEvent("mcp:request", (data) => setRequests((old) => [...old, data as MCPSession]));
+    const offResolved = onEvent("mcp:resolved", (id) => setRequests((old) => old.filter((item) => item.id !== id)));
+    const offOpened = onEvent("mcp:opened", (data) => {
+      const { id, host, client } = data as MCPSession;
+      setSessions((old) => [...old, { id, kind: "ssh", host, mcpClient: client, connected: true }]);
+      setActiveSession((active) => active ?? id);
+    });
+    const offInput = onEvent("mcp:input", (id) => {
+      setSessions((old) => old.map((session) => session.id === id
+        ? { ...session, mcpInputs: (session.mcpInputs ?? 0) + 1 }
+        : session));
+    });
     const offOutput = onEvent("terminal:output", (data) => {
       const event = data as { sessionId: string; data: string };
       pushTerminalData(event.sessionId, event.data);
@@ -231,6 +246,10 @@ function App() {
 
     return () => {
       offOutput();
+      offRequest();
+      offResolved();
+      offOpened();
+      offInput();
       offClosed();
       offAccount();
       offAccountError();
@@ -257,7 +276,7 @@ function App() {
           setGroups(nextGroups);
           setSessions((previous) =>
             previous.map((session) => {
-              if (session.kind === "local") return session;
+              if (session.kind === "local" || session.mcpClient) return session;
               const host = nextHosts.find(
                 (item) => item.id === session.host.id,
               );
@@ -652,7 +671,7 @@ function App() {
     });
     setSessions((old) =>
       old.map((session) => {
-        if (session.kind === "local") return session;
+        if (session.kind === "local" || session.mcpClient) return session;
         const host = workspace.hosts.find(
           (host) => host.id === session.host.id,
         );
@@ -937,6 +956,7 @@ function App() {
       </div>
       {showSettings && (
         <SettingsPage
+          hosts={hosts}
           key={settingsReady ? "ready" : "loading"}
           settings={settings}
           ready={settingsReady}
@@ -952,7 +972,7 @@ function App() {
           onAccountAction={(action) => void accountAction(action)}
           vault={vault}
           onSyncSettings={() => setShowVault(true)}
-          suspended={Boolean((showVault && account.user_id) || authPrompt || confirmation)}
+          suspended={Boolean((showVault && account.user_id) || authPrompt || confirmation || request)}
         />
       )}
       {showVault && account.user_id && (
@@ -973,6 +993,15 @@ function App() {
       )}
       {confirmation && (
         <ConfirmDialog {...confirmation} onClose={() => setConfirmation(null)} />
+      )}
+      {request && !confirmation && !authPrompt && !showVault && (
+        <ConfirmDialog key={request.id} mcp
+          title={`Allow SSH access to ${request.host.name}?`}
+          description={`A local MCP client identifying itself as “${request.client}” wants to open ${request.host.username}@${request.host.address}:${request.host.port}. It can run commands and read output until this session ends. Only allow a request you initiated`}
+          confirmLabel="Allow session" busyLabel="Approving…"
+          onConfirm={() => api.resolveMCPRequest(request.id, true)}
+          onClose={() => void api.resolveMCPRequest(request.id, false).catch((reason) => setToast(errorText(reason)))}
+        />
       )}
       {toast && (
         <div className="toast">

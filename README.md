@@ -18,6 +18,27 @@ A desktop SSH client built with Go, Wails, React, and xterm.js.
 - Save SSH passwords and successfully used private-key passphrases in the operating system's credential store, and include them when syncing
 - Store hosts and trusted host keys in `shell-anywhere` inside the user's config directory. Existing settings move automatically from the old directory, including restored private keys
 
+## Local MCP server
+
+1. Connect to each SSH host manually to verify its host key and save any required credentials
+2. In **Settings → MCP server**, turn on MCP to reveal the controls. Under **Hide hosts from AI**, check any hosts to exclude. MCP starts off and the exclusion list starts empty. New hosts are visible by default. Existing installations with a saved sharing list retain their previous host visibility on upgrade. Permissions stay in the local `mcp.json` and are excluded from Oxee sync
+3. Choose **Save MCP & add to Codex** or **Add to Codex** to register the app using the local Codex CLI. Existing conflicting entries are left untouched. For other clients, save changes and use the JSON under **Manual setup**. Keep Shell Anywhere open and restart the MCP connection after restarting the app
+4. **Auto-approve connections** defaults to on, including when upgrading from a version without this setting. With MCP enabled, local clients running as your OS user can open terminals on visible hosts using saved credentials without further approval. New or changed SSH host keys still require manual verification
+5. To review each new connection, turn off **Auto-approve connections** and save. Check the target and SSH account before choosing **Allow session**. The client supplies its own display name. Deny unexpected requests. Requests expire after 45 seconds. Changing this option leaves open sessions unchanged
+
+The client launches the same executable with `--mcp`. It relays stdio to the desktop over a Windows named pipe or Unix domain socket restricted to the current OS user. Local clients running as that user can list all hosts in the active workspace except hidden ones. Each approved connection grants interactive shell access as the SSH user, including permission to modify files and run commands without further desktop prompts. Terminal output may reach the client's model. Use a limited SSH account where possible
+
+Each connection has its own **MCP** tab with a live, view-only terminal. The counter tracks input submissions, including input that the remote terminal does not echo. The app does not record a separate copy of the input. **End session** preserves the visible history until you close the tab. Hiding a host and saving, disabling MCP or disconnecting the client ends the corresponding SSH sessions. Remote processes that survive a terminal disconnect can keep running
+
+| Tool | Behavior |
+|---|---|
+| `list_hosts()` | Returns `hosts` with ID, name, group and username for visible hosts in the current workspace |
+| `connect(host_id)` | Opens a persistent SSH shell and returns a private `session_id`. Requests approval when auto-approval is off |
+| `interact(session_id, input?, wait_ms?)` | Sends optional raw input, then returns unread PTY `output` and `connected`. Include `\n` to submit a line or omit input to read. The default wait is 3000 ms, range 0–30000 ms. Reads can return after 300 ms of silence. Silence does not indicate completion. Input is limited to 64 KiB. Only the latest 256 KiB of unread output is retained, with `truncated: true` on overflow |
+| `disconnect(session_id)` | Closes a terminal belonging to this client |
+
+Run `go test -run TestMCP ./...` for a local SSH fixture. Set `SHELL_ANYWHERE_TEST_BINARY` to the compiled executable path to include the stdio bridge in the test. Set `SHELL_ANYWHERE_TEST_CODEX=1` to exercise registration with the installed CLI and a temporary Codex profile
+
 ## SSH session extensions
 
 Each SSH connection has **Terminal**, **Server load** and **Docker** views. Both extensions are currently enabled for every host, with no add/remove menu; old per-host extension selections are ignored. Server load is one extension with a full dashboard: CPU, memory, system details, storage, network and disk I/O appear together in responsive cards. Switch views without opening another connection or losing terminal output

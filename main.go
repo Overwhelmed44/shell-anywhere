@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"log"
+	"os"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -16,6 +17,12 @@ var assets embed.FS
 var appIcon []byte
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--mcp" {
+		if err := bridgeMCP(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	app, err := NewApp("")
 	if err != nil {
 		log.Fatal(err)

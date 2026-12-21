@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Check, ChevronRight, Cloud, LoaderCircle, LogIn, LogOut, Moon, Palette, Plug, Sun, TerminalSquare, UserRound } from "lucide-react";
-import type { AccountAction, AccountStatus, VaultStatus } from "../api";
+import { ArrowLeft, Bot, Check, ChevronRight, Cloud, LoaderCircle, LogIn, LogOut, Moon, Palette, Plug, Sun, TerminalSquare, UserRound } from "lucide-react";
+import { api, isDesktop, type Host, type AccountAction, type AccountStatus, type VaultStatus, type MCPSettings, type MCPStatus } from "../api";
+import MCPPanel from "./MCPPanel";
 import { defaultSettings, type AppSettings } from "../settings";
 import { errorText } from "../utils";
 import { themeIds, themes } from "../themes";
 import "./SettingsPage.css";
 
 type Props = {
+  hosts: Host[];
   settings: AppSettings;
   ready: boolean;
   loadError: string;
@@ -25,18 +27,35 @@ const sections = [
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "terminal", label: "Terminal", icon: TerminalSquare },
   { id: "connections", label: "Connections", icon: Plug },
+  { id: "mcp", label: "MCP server", icon: Bot },
   { id: "account", label: "Account & sync", icon: UserRound },
 ] as const;
 type Section = typeof sections[number]["id"];
 
-export default function SettingsPage({ settings, ready, loadError, onRetry, onSave, onClose, account, accountBusy, onAccountAction, vault, onSyncSettings, suspended }: Props) {
+export default function SettingsPage({ hosts, settings, ready, loadError, onRetry, onSave, onClose, account, accountBusy, onAccountAction, vault, onSyncSettings, suspended }: Props) {
   const [section, setSection] = useState<Section>("appearance");
   const [draft, setDraft] = useState(settings);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const page = useRef<HTMLElement>(null);
   const saving = useRef(false);
-  const dirty = (Object.keys(settings) as (keyof AppSettings)[]).some((key) => settings[key] !== draft[key]);
+  const [mcp, setMCP] = useState<MCPStatus | null>(null);
+  const [mcpDraft, setMCPDraft] = useState<MCPSettings | null>(null);
+  const [mcpError, setMCPError] = useState("");
+  const preferencesChanged = (Object.keys(settings) as (keyof AppSettings)[]).some((key) => settings[key] !== draft[key]);
+  const mcpChanged = Boolean(mcp && mcpDraft && (mcp.settings.enabled !== mcpDraft.enabled ||
+    mcp.settings.autoApprove !== mcpDraft.autoApprove ||
+    mcp.settings.hiddenHosts.length !== mcpDraft.hiddenHosts.length || mcpDraft.hiddenHosts.some((key) => !mcp.settings.hiddenHosts.includes(key)) ||
+    (mcp.error && mcpDraft !== mcp.settings)));
+  const dirty = preferencesChanged || mcpChanged;
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    void api.getMCPSettings().then((status) => {
+      setMCP(status);
+      setMCPDraft(status.settings);
+    }).catch((reason) => setMCPError(errorText(reason)));
+  }, []);
 
   const previousSettings = useRef(settings);
   useEffect(() => {
@@ -67,6 +86,24 @@ export default function SettingsPage({ settings, ready, loadError, onRetry, onSa
   const close = () => {
     if (!saving.current) onClose();
   };
+  const saveMCP = async () => {
+    if (!mcpChanged || !mcp || !mcpDraft) return;
+    await api.saveMCPSettings(mcpDraft);
+    setMCP({ ...mcp, settings: mcpDraft, error: "" });
+  };
+  const registerCodex = async () => {
+    if (saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await saveMCP();
+      await api.registerCodexMCP();
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  };
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (saving.current || !ready) return;
@@ -86,7 +123,8 @@ export default function SettingsPage({ settings, ready, loadError, onRetry, onSa
     setBusy(true);
     setError("");
     try {
-      await onSave(draft);
+      await saveMCP();
+      if (preferencesChanged) await onSave(draft);
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -116,7 +154,7 @@ export default function SettingsPage({ settings, ready, loadError, onRetry, onSa
                   <Icon size={17} /> {label}
                 </button>
               ))}
-              <p>{vault.enabled ? "Preferences sync with your Oxee account" : "Preferences are saved on this device"}</p>
+              <p>{section === "mcp" ? "MCP permissions stay on this device" : vault.enabled ? "Preferences sync with your Oxee account" : "Preferences are saved on this device"}</p>
             </nav>
             <div className="settings-panel">
               {!ready ? (
@@ -166,6 +204,10 @@ export default function SettingsPage({ settings, ready, loadError, onRetry, onSa
                     <p className="settings-hint" id="timeout-hint">Time allowed to connect and authenticate over SSH or SFTP, from 1 to 300 seconds</p>
                     <div className="settings-note"><Plug size={18} /><p>Applies to new connections and reconnects. Established sessions stay open</p></div>
                   </>}
+                  {section === "mcp" && (mcp && mcpDraft
+                    ? <MCPPanel hosts={hosts} status={mcp} draft={mcpDraft} onChange={setMCPDraft}
+                        changed={mcpChanged} onRegister={registerCodex} />
+                    : <p role="status">{isDesktop ? mcpError || "Loading MCP settings…" : "Open Shell Anywhere on your computer to configure MCP"}</p>)}
                   {section === "account" && <>
                     <div className="settings-signed-out-title">
                       <Cloud size={30} />
@@ -191,9 +233,9 @@ export default function SettingsPage({ settings, ready, loadError, onRetry, onSa
           </div>
           {error && <div className="form-error settings-error" role="alert">{error}</div>}
           <div className="settings-footer">
-            <button type="button" className="settings-reset" disabled={busy || !ready} onClick={() => { setDraft(defaultSettings); setError(""); }}>Restore defaults</button>
+            <button type="button" className="settings-reset" disabled={busy || !ready} onClick={() => { setDraft(defaultSettings); if (mcp) setMCPDraft({ enabled: false, autoApprove: true, hiddenHosts: [] }); setError(""); }}>Restore defaults</button>
             <span className="spacer" />
-            <button type="button" className="button secondary" disabled={busy || !dirty} onClick={() => { setDraft(settings); setError(""); }}>Discard changes</button>
+            <button type="button" className="button secondary" disabled={busy || !dirty} onClick={() => { setDraft(settings); if (mcp) setMCPDraft(mcp.settings); setError(""); }}>Discard changes</button>
             <button type="submit" className="button primary" disabled={busy || !ready || !dirty}>{busy && <LoaderCircle size={15} className="account-spinner" />}{busy ? "Saving:" : "Save changes"}</button>
           </div>
         </form>

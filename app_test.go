@@ -240,7 +240,8 @@ func TestHostsPersistAndValidate(t *testing.T) {
 	}
 }
 
-func TestInteractiveSession(t *testing.T) {
+func testInteractiveServer(t *testing.T) int {
+	t.Helper()
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +261,7 @@ func TestInteractiveSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { listener.Close() })
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -310,6 +311,11 @@ func TestInteractiveSession(t *testing.T) {
 			}()
 		}
 	}()
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
+func TestInteractiveSession(t *testing.T) {
+	port := testInteractiveServer(t)
 	app, err := NewApp(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +327,6 @@ func TestInteractiveSession(t *testing.T) {
 			events <- data.(terminalEvent)
 		}
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
 	host, err := app.SaveHost(Host{Name: "Local", Address: "127.0.0.1", Port: port, Username: "test", AuthMethod: "password", SavedPassword: true}, "secret")
 	if err != nil {
 		t.Fatal(err)

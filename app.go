@@ -88,6 +88,7 @@ type activeSession struct {
 	dockerMu  sync.Mutex
 	execMu    sync.Mutex
 	parentID  string
+	mcp       *mcpTerminal
 }
 
 type localTerminal interface {
@@ -129,6 +130,7 @@ type App struct {
 	vault          vaultSync
 	updates        updateCheck
 	settings       AppSettings
+	mcp            mcpState
 }
 
 func NewApp(configDir string) (*App, error) {
@@ -152,6 +154,7 @@ func NewApp(configDir string) (*App, error) {
 		files:     make(map[string]*fileSession),
 		passwords: systemPasswordStore{},
 		accounts:  systemAccountStore{},
+		mcp:       mcpState{settings: defaultMCPSettings()},
 		vault: vaultSync{
 			keys: systemVaultStore{}, requests: make(chan struct{}, 1), stop: make(chan struct{}),
 		},
@@ -186,10 +189,12 @@ func NewApp(configDir string) (*App, error) {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.startMCP()
 	go a.runVaultSync(ctx)
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	a.stopMCP()
 	if a.vault.stop != nil {
 		a.vault.once.Do(func() { close(a.vault.stop) })
 	}
@@ -259,6 +264,12 @@ func (a *App) connectHost(sessionID, workspaceID, hostID, password, passphrase, 
 	if host.ID == "" {
 		return ConnectResult{}, errors.New("host not found")
 	}
+	return a.connectResolved(sessionID, host, password, passphrase, trustedFingerprint, protocol, nil)
+}
+
+// Use the exact host and identity shown to the user at approval time.
+func (a *App) connectResolved(sessionID string, host Host, password, passphrase, trustedFingerprint, protocol string, mcp *mcpTerminal) (ConnectResult, error) {
+	workspaceID := host.WorkspaceID
 	address := net.JoinHostPort(host.Address, fmt.Sprint(host.Port))
 	knownHostsPath := filepath.Join(a.workspaceDir(workspaceID), "known_hosts")
 	if _, err := os.Stat(knownHostsPath); errors.Is(err, os.ErrNotExist) {
@@ -405,7 +416,7 @@ func (a *App) connectHost(sessionID, workspaceID, hostID, password, passphrase, 
 	if id == "" {
 		id = newID()
 	}
-	w := &terminalWriter{app: a, sessionID: id}
+	w := &terminalWriter{app: a, sessionID: id, mcp: mcp}
 	remoteSession.Stdout = w
 	remoteSession.Stderr = w
 	if err := remoteSession.RequestPty("xterm-256color", 32, 110, ssh.TerminalModes{}); err != nil {
@@ -413,8 +424,13 @@ func (a *App) connectHost(sessionID, workspaceID, hostID, password, passphrase, 
 		_ = client.Close()
 		return ConnectResult{}, fmt.Errorf("request terminal: %w", err)
 	}
-	s := &activeSession{client: client, ssh: remoteSession, stdin: stdin, hostID: hostID}
+	s := &activeSession{client: client, ssh: remoteSession, stdin: stdin, hostID: host.ID, mcp: mcp}
 	a.mu.Lock()
+	if mcp != nil && !mcp.allowedLocked() {
+		a.mu.Unlock()
+		_ = client.Close()
+		return ConnectResult{}, errors.New("MCP access expired")
+	}
 	if a.sessions[id] != nil || a.locals[id] != nil || a.files[id] != nil {
 		a.mu.Unlock()
 		_ = remoteSession.Close()
@@ -427,6 +443,9 @@ func (a *App) connectHost(sessionID, workspaceID, hostID, password, passphrase, 
 		a.DisconnectSession(id)
 		return ConnectResult{}, fmt.Errorf("start shell: %w", err)
 	}
+	if mcp != nil {
+		a.emit("mcp:opened", mcp.session)
+	}
 	go func() {
 		err := remoteSession.Wait()
 		a.mu.Lock()
@@ -436,6 +455,9 @@ func (a *App) connectHost(sessionID, workspaceID, hostID, password, passphrase, 
 		}
 		a.mu.Unlock()
 		_ = client.Close()
+		if mcp != nil {
+			mcp.finish()
+		}
 		if !emitClosed {
 			return
 		}
@@ -451,9 +473,13 @@ func (a *App) connectHost(sessionID, workspaceID, hostID, password, passphrase, 
 type terminalWriter struct {
 	app       *App
 	sessionID string
+	mcp       *mcpTerminal
 }
 
 func (w *terminalWriter) Write(p []byte) (int, error) {
+	if w.mcp != nil {
+		w.mcp.appendOutput(p)
+	}
 	w.app.emit("terminal:output", terminalEvent{SessionID: w.sessionID, Data: base64.StdEncoding.EncodeToString(p)})
 	return len(p), nil
 }
@@ -522,6 +548,13 @@ func (a *App) WriteSession(id, data string) error {
 	if s == nil {
 		return errors.New("session is closed")
 	}
+	if s.mcp != nil {
+		return errors.New("MCP terminals are view only")
+	}
+	return s.writeInput(data)
+}
+
+func (s *activeSession) writeInput(data string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := io.WriteString(s.stdin, data)
@@ -561,6 +594,12 @@ func (a *App) DisconnectSession(id string) {
 		local.close()
 	}
 	if s != nil {
+		if s.mcp != nil {
+			s.mcp.finish()
+			a.emit("terminal:closed", sessionEvent{SessionID: id, Reason: "MCP session ended"})
+			_ = s.client.Close()
+			return
+		}
 		_ = s.ssh.Close()
 		if s.parentID == "" {
 			_ = s.client.Close()

@@ -1,4 +1,6 @@
 import {
+  Bot,
+  Square,
   RefreshCw,
   Settings2,
   FolderOpen,
@@ -9,7 +11,7 @@ import {
 import { useId, useState } from "react";
 import FileBrowser from "./FileBrowser";
 import TerminalPane from "../TerminalPane";
-import type { Host } from "../api";
+import { api, type Host } from "../api";
 import type { Session, Theme } from "../types";
 import { sessionSubtitle, sessionTitle } from "../session";
 import { ServerInfoDashboard } from "./ServerExtensions";
@@ -58,25 +60,40 @@ export default function SessionView({
   const [selectedExtension, setSelectedExtension] = useState<ServerExtensionId>("server-info");
   const selected = extensions.includes(selectedExtension) ? selectedExtension : extensions[0] ?? "server-info";
   const panelId = useId();
-  const monitor = useServerMetrics(session.id, active, session.connected, session.kind === "ssh" && extensions.includes("server-info"));
+  const mcp = session.mcpClient;
+  const monitor = useServerMetrics(session.id, active, session.connected, !mcp && session.kind === "ssh" && extensions.includes("server-info"));
   const renderTerminal = ({ active: terminalActive, focused: terminalFocused }: { active: boolean; focused: boolean }) => (
     <div className="terminal-frame">
       <div className="terminal-toolbar">
-        <div><span className="terminal-live-dot" /> {session.connected ? "Live terminal" : session.reason || "Session ended"}</div>
-        <span>{session.kind === "ssh" ? `${session.host.username}@${session.host.address}` : sessionTitle(session)}</span>
+        {mcp ? <>
+          <div className="mcp-status">
+            <span className={session.connected ? "terminal-live-dot connected" : "terminal-live-dot"} />
+            <b>{mcp}</b>
+            <span className="mcp-label">MCP</span>
+            {Boolean(session.mcpInputs) && (
+              <span className="mcp-input-count" key={session.mcpInputs} title="Number of times the client sent terminal input">
+                {session.mcpInputs} {session.mcpInputs === 1 ? "input" : "inputs"}
+              </span>
+            )}
+          </div>
+          <span>{session.connected ? "Live · View only" : "Session ended"}</span>
+        </> : <>
+          <div><span className="terminal-live-dot" /> {session.connected ? "Live terminal" : session.reason || "Session ended"}</div>
+          <span>{session.kind === "ssh" ? `${session.host.username}@${session.host.address}` : sessionTitle(session)}</span>
+        </>}
       </div>
-      <TerminalPane sessionId={session.id} active={terminalActive} focused={terminalFocused}
+      <TerminalPane sessionId={session.id} active={terminalActive} focused={terminalFocused} readOnly={Boolean(mcp)}
         connected={session.connected} theme={theme} label={`${sessionTitle(session)} terminal`} />
     </div>
   );
   return (
     <div
-      className={`session-view pane-${placement}${focused ? " focused" : ""}${session.kind === "ssh" ? " has-server-extensions" : ""}`}
+      className={`session-view pane-${placement}${focused ? " focused" : ""}${mcp ? " mcp-view" : session.kind === "ssh" ? " has-server-extensions" : ""}`}
       onPointerDown={() => onFocus(session.id)}
     >
       <div className="session-header">
         <div className="session-host-icon">
-          {session.kind === "sftp" ? (
+          {mcp ? <Bot size={22} /> : session.kind === "sftp" ? (
             <FolderOpen size={20} />
           ) : (
             <TerminalSquare size={20} />
@@ -104,7 +121,13 @@ export default function SessionView({
                 : "Disconnected"}
           </span>
         </div>
-        {session.kind !== "local" && !session.connected && (
+        {mcp && session.connected && (
+          <button type="button" className="button secondary" aria-label="End MCP session" title="End MCP session"
+            onClick={() => void api.disconnectSession(session.id)}>
+            <Square size={13} fill="currentColor" /><span>End session</span>
+          </button>
+        )}
+        {!mcp && session.kind !== "local" && !session.connected && (
           <button
             className="button secondary session-reconnect"
             type="button"
@@ -115,7 +138,7 @@ export default function SessionView({
             {reconnecting ? "Connecting…" : "Reconnect"}
           </button>
         )}
-        {session.kind !== "local" && (
+        {!mcp && session.kind !== "local" && (
           <button
             className="icon-button"
             title="Edit host"
@@ -138,7 +161,7 @@ export default function SessionView({
             onFileDestinationChange(session.id, name, id)
           }
         />
-      ) : session.kind === "ssh" ? (
+      ) : session.kind === "ssh" && !mcp ? (
         <SSHWorkspace id={panelId} view={view} active={active} focused={focused} onViewChange={setView}
           extensions={extensions} selectedExtension={selected} onExtensionChange={setSelectedExtension}
           terminal={renderTerminal}

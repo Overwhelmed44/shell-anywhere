@@ -115,6 +115,14 @@ func (a *App) saveSettingsLocked(settings AppSettings) error {
 	if err != nil {
 		return err
 	}
+	if err := a.writePreferences("settings.json", data); err != nil {
+		return err
+	}
+	a.settings = settings
+	return nil
+}
+
+func (a *App) writePreferences(name string, data []byte) error {
 	temporary, err := os.CreateTemp(a.configDir, "settings-*.tmp")
 	if err != nil {
 		return err
@@ -127,11 +135,7 @@ func (a *App) saveSettingsLocked(settings AppSettings) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporary.Name(), filepath.Join(a.configDir, "settings.json")); err != nil {
-		return err
-	}
-	a.settings = settings
-	return nil
+	return os.Rename(temporary.Name(), filepath.Join(a.configDir, name))
 }
 
 func (a *App) syncAppSettings(ctx context.Context, checked syncAction, snapshot AppSettings) (string, string, error) {

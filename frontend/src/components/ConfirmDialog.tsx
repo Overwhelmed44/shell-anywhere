@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Download, LoaderCircle, Trash2, X } from "lucide-react";
+import { Bot, Download, LoaderCircle, Trash2, X } from "lucide-react";
 import { errorText } from "../utils";
 
 export type Confirmation = {
@@ -8,6 +8,7 @@ export type Confirmation = {
   confirmLabel: string;
   busyLabel: string;
   danger?: boolean;
+  mcp?: boolean;
   onConfirm: () => Promise<void>;
 };
 
@@ -17,6 +18,7 @@ export default function ConfirmDialog({
   confirmLabel,
   busyLabel,
   danger,
+  mcp,
   onConfirm,
   onClose,
 }: Confirmation & { onClose: () => void }) {
@@ -46,7 +48,7 @@ export default function ConfirmDialog({
     setError("");
     try {
       await onConfirm();
-      onClose();
+      if (!mcp) onClose();
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -103,7 +105,7 @@ export default function ConfirmDialog({
       >
         <div className="modal-heading">
           <div className="modal-icon">
-            {danger ? <Trash2 size={21} /> : <Download size={21} />}
+            {mcp ? <Bot size={21} /> : danger ? <Trash2 size={21} /> : <Download size={21} />}
           </div>
           <button
             type="button"
@@ -134,7 +136,7 @@ export default function ConfirmDialog({
             disabled={busy}
             onClick={close}
           >
-            Cancel
+            {mcp ? "Deny" : "Cancel"}
           </button>
           <button
             type="button"

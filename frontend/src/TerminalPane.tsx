@@ -19,6 +19,7 @@ type Props = {
   connected: boolean;
   theme: Theme;
   label: string;
+  readOnly?: boolean;
 };
 
 export default function TerminalPane({
@@ -28,6 +29,7 @@ export default function TerminalPane({
   connected,
   theme,
   label,
+  readOnly = false,
 }: Props) {
   const { terminalFontSize, terminalScrollback, terminalCursorBlink } = useContext(SettingsContext);
   const container = useRef<HTMLDivElement>(null);
@@ -68,6 +70,7 @@ export default function TerminalPane({
   useEffect(() => {
     if (!container.current) return;
     const term = new Terminal({
+      disableStdin: readOnly,
       cursorBlink: true,
       fontFamily: '"Cascadia Code", "JetBrains Mono", Consolas, monospace',
       fontSize: 13,
@@ -97,7 +100,7 @@ export default function TerminalPane({
 
       if ((modifier && pasteKey) || (event.shiftKey && event.key === "Insert")) {
         event.preventDefault();
-        void paste(term);
+        if (!readOnly) void paste(term);
 
         return false;
       }
@@ -119,7 +122,7 @@ export default function TerminalPane({
     const element = container.current;
     element.addEventListener("contextmenu", openMenu, true);
 
-    const removeInput = term.onData((data) => {
+    const removeInput = !readOnly && term.onData((data) => {
       void api.writeSession(sessionId, data).catch(() => {});
     });
     const unsubscribe = subscribeTerminal(sessionId, (data) =>
@@ -127,13 +130,13 @@ export default function TerminalPane({
     );
     return () => {
       element.removeEventListener("contextmenu", openMenu, true);
-      removeInput.dispose();
+      if (removeInput) removeInput.dispose();
       unsubscribe();
       term.dispose();
       terminal.current = null;
       fit.current = null;
     };
-  }, [sessionId]);
+  }, [sessionId, readOnly]);
 
   useEffect(() => {
     if (!menu || !active) return;
@@ -254,6 +257,7 @@ export default function TerminalPane({
           <button
             type="button"
             role="menuitem"
+            disabled={readOnly}
             onClick={() => {
               if (terminal.current) void paste(terminal.current);
               setMenu(null);

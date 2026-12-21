@@ -1,4 +1,4 @@
-import { Columns2, FolderOpen, HardDrive, Rows2, X } from "lucide-react";
+import { Bot, Columns2, FolderOpen, HardDrive, Rows2, X } from "lucide-react";
 import type { Session, SplitGroup } from "../types";
 import { sessionTitle } from "../session";
 
@@ -40,7 +40,7 @@ function SessionTab({
       <button
         className={`session-tab-select${canDrag ? " draggable" : ""}`}
         type="button"
-        title={canDrag ? "Drag onto the open terminal to split" : undefined}
+        title={session.mcpClient ? `MCP · ${session.mcpClient} · ${title}` : canDrag ? "Drag onto the open terminal to split" : undefined}
         draggable={canDrag}
         onClick={() => onSelect(session.id)}
         onDragStart={(event) => {
@@ -56,6 +56,7 @@ function SessionTab({
       >
         {session.kind === "sftp" && <FolderOpen size={14} aria-hidden="true" />}
         <span className={session.connected ? "tab-dot connected" : "tab-dot"} />
+        {session.mcpClient && <span className="mcp-label"><Bot size={15} />MCP</span>}
         <span className="session-tab-title">{title}</span>
       </button>
       <button
@@ -153,6 +154,7 @@ export default function SessionTabs({
                   fileGroup ? "Show SFTP split group" : "Show split terminals"
                 }
               >
+                {(first.mcpClient || second?.mcpClient) && <Bot size={15} aria-label="MCP" />}
                 <span>
                   {sessionTitle(first)} +{" "}
                   {group.kind === "sftp"

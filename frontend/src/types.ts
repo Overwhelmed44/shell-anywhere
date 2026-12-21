@@ -4,6 +4,8 @@ export type LocalShell = "powershell" | "cmd" | "shell";
 
 type SessionBase = {
   id: string;
+  mcpClient?: string;
+  mcpInputs?: number;
   connected: boolean;
   reason?: string;
 };
