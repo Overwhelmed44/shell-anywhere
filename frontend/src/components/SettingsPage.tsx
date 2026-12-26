@@ -45,6 +45,7 @@ export default function SettingsPage({ hosts, settings, ready, loadError, onRetr
   const preferencesChanged = (Object.keys(settings) as (keyof AppSettings)[]).some((key) => settings[key] !== draft[key]);
   const mcpChanged = Boolean(mcp && mcpDraft && (mcp.settings.enabled !== mcpDraft.enabled ||
     mcp.settings.autoApprove !== mcpDraft.autoApprove ||
+    mcp.settings.keepTabUntilReconnect !== mcpDraft.keepTabUntilReconnect ||
     mcp.settings.hiddenHosts.length !== mcpDraft.hiddenHosts.length || mcpDraft.hiddenHosts.some((key) => !mcp.settings.hiddenHosts.includes(key)) ||
     (mcp.error && mcpDraft !== mcp.settings)));
   const dirty = preferencesChanged || mcpChanged;
@@ -233,7 +234,27 @@ export default function SettingsPage({ hosts, settings, ready, loadError, onRetr
           </div>
           {error && <div className="form-error settings-error" role="alert">{error}</div>}
           <div className="settings-footer">
-            <button type="button" className="settings-reset" disabled={busy || !ready} onClick={() => { setDraft(defaultSettings); if (mcp) setMCPDraft({ enabled: false, autoApprove: true, hiddenHosts: [] }); setError(""); }}>Restore defaults</button>
+            <button
+                type='button'
+                className='settings-reset'
+                disabled={busy || !ready}
+                onClick={() => {
+                    setDraft(defaultSettings);
+
+                    if (mcp) {
+                        setMCPDraft({
+                            enabled: false,
+                            autoApprove: true,
+                            keepTabUntilReconnect: false,
+                            hiddenHosts: []
+                        });
+                    }
+
+                    setError('');
+                }}
+            >
+                Restore defaults
+            </button>
             <span className="spacer" />
             <button type="button" className="button secondary" disabled={busy || !dirty} onClick={() => { setDraft(settings); if (mcp) setMCPDraft(mcp.settings); setError(""); }}>Discard changes</button>
             <button type="submit" className="button primary" disabled={busy || !ready || !dirty}>{busy && <LoaderCircle size={15} className="account-spinner" />}{busy ? "Saving:" : "Save changes"}</button>

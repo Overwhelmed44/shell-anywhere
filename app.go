@@ -76,6 +76,7 @@ type terminalEvent struct {
 type sessionEvent struct {
 	SessionID string `json:"sessionId"`
 	Reason    string `json:"reason"`
+	KeepTab   bool   `json:"keepTab,omitempty"`
 }
 
 type activeSession struct {
@@ -465,9 +466,20 @@ func (a *App) connectResolved(sessionID string, host Host, password, passphrase,
 		if err != nil {
 			reason = err.Error()
 		}
-		a.emit("terminal:closed", sessionEvent{SessionID: id, Reason: reason})
+		a.emitTerminalClosed(id, reason, mcp)
 	}()
 	return ConnectResult{Status: "connected", SessionID: id}, nil
+}
+
+func (a *App) emitTerminalClosed(id, reason string, mcp *mcpTerminal) {
+	event := sessionEvent{SessionID: id, Reason: reason}
+	if mcp != nil {
+		// The MCP client can be gone by now. Only the host's current visibility matters.
+		a.mu.RLock()
+		event.KeepTab = a.mcp.settings.KeepTabUntilReconnect && a.permitsMCPLocked(mcp.session.Host)
+		a.mu.RUnlock()
+	}
+	a.emit("terminal:closed", event)
 }
 
 type terminalWriter struct {
@@ -596,7 +608,7 @@ func (a *App) DisconnectSession(id string) {
 	if s != nil {
 		if s.mcp != nil {
 			s.mcp.finish()
-			a.emit("terminal:closed", sessionEvent{SessionID: id, Reason: "MCP session ended"})
+			a.emitTerminalClosed(id, "MCP session ended", s.mcp)
 			_ = s.client.Close()
 			return
 		}

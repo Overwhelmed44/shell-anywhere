@@ -5,6 +5,7 @@ import {
   isDesktop,
   onEvent,
   type Host,
+  type MCPSettings,
   type MCPSession,
   type AccountAction,
   type AccountStatus,
@@ -88,6 +89,76 @@ type EditorContent =
 
 type Editor = EditorContent & { key: number };
 
+type Tabs = {
+    sessions: Session[];
+    splitGroups: SplitGroup[];
+    activeSession: string | null;
+    activeGroupId: string | null;
+};
+
+function removeTabs(tabs: Tabs, ids: Set<string>): Tabs {
+    const sessions = tabs.sessions.filter((session) => !ids.has(session.id));
+    const splitGroups = tabs.splitGroups.filter((group) =>
+        !ids.has(group.firstId) && (!group.secondId || !ids.has(group.secondId))
+    );
+    const { activeSession, activeGroupId } = tabs;
+
+    if (!activeSession || !ids.has(activeSession)) {
+        const groupOpen = splitGroups.some((group) => group.id === activeGroupId);
+
+        return { sessions, splitGroups, activeSession, activeGroupId: groupOpen ? activeGroupId : null };
+    }
+
+    const activeGroup = tabs.splitGroups.find((group) => group.id === activeGroupId);
+    const partner = activeGroup?.firstId === activeSession ? activeGroup.secondId : activeGroup?.firstId;
+    const nextId = partner && !ids.has(partner) ? partner : sessions[0]?.id;
+    const nextGroup = nextId ? splitGroups.find((group) => group.firstId === nextId || group.secondId === nextId) : undefined;
+
+    return { sessions, splitGroups, activeSession: nextId ?? null, activeGroupId: nextGroup?.id ?? null };
+}
+
+function disconnectedMCP(tabs: Tabs, host: Host) {
+    return tabs.sessions.find((session) =>
+        session.kind === 'ssh' && session.mcpClient && !session.connected &&
+        session.host.id === host.id && session.host.workspaceId === host.workspaceId
+    );
+}
+
+function openMCP(tabs: Tabs, { id, host, client }: MCPSession): Tabs {
+    const next: Session = { id, kind: 'ssh', host, mcpClient: client, connected: true };
+    const previous = disconnectedMCP(tabs, host);
+
+    if (!previous) {
+        return {
+            ...tabs,
+            sessions: [...tabs.sessions, next],
+            activeSession: tabs.activeSession ?? id
+        };
+    }
+
+    return {
+        ...tabs,
+        sessions: tabs.sessions.map((session) => session === previous ? next : session),
+        activeSession: tabs.activeSession === previous.id ? id : tabs.activeSession,
+        splitGroups: tabs.splitGroups.map((group) => {
+            if (group.kind === 'sftp') {
+                return group;
+            }
+
+            return {
+                ...group,
+                firstId: group.firstId === previous.id ? id : group.firstId,
+                secondId: group.secondId === previous.id ? id : group.secondId
+            };
+        })
+    };
+}
+
+function keepMCP(session: Session, settings: MCPSettings) {
+    return session.kind === 'ssh' && settings.enabled && settings.keepTabUntilReconnect &&
+        !settings.hiddenHosts.includes(`${session.host.workspaceId}/${session.host.id}`);
+}
+
 function App() {
   const [settings, setSettings] = useState<AppSettings>({ ...defaultSettings, theme: initialTheme });
   const theme = settings.theme;
@@ -97,12 +168,10 @@ function App() {
   const [settingsLoadAttempt, setSettingsLoadAttempt] = useState(0);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
-  const [sessions, setSessions] = useState<Session[]>([]);
+  const [tabs, setTabs] = useState<Tabs>({ sessions: [], splitGroups: [], activeSession: null, activeGroupId: null });
+  const { sessions, splitGroups, activeSession, activeGroupId } = tabs;
   const [requests, setRequests] = useState<MCPSession[]>([]);
   const request = requests[0];
-  const [activeSession, setActiveSession] = useState<string | null>(null);
-  const [splitGroups, setSplitGroups] = useState<SplitGroup[]>([]);
-  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [draggedSessionId, setDraggedSessionId] = useState<string | null>(null);
   const [identities, setIdentities] = useState<Identity[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -138,6 +207,14 @@ function App() {
   const activeReconnectId = useRef<string | null>(null);
   const closedDuringReconnect = useRef(new Set<string>());
   const closedDuringConnect = useRef(new Map<string, string>());
+
+  const setSessions = (update: (old: Session[]) => Session[]) => {
+    setTabs((old) => ({ ...old, sessions: update(old.sessions) }));
+  };
+
+  const setSplitGroups = (update: (old: SplitGroup[]) => SplitGroup[]) => {
+    setTabs((old) => ({ ...old, splitGroups: update(old.splitGroups) }));
+  };
 
   useEffect(() => {
     if (!isDesktop) return;
@@ -197,12 +274,19 @@ function App() {
         })
         .catch((reason) => setToast(errorText(reason)));
     }
+    const offMCPSettings = onEvent('mcp:settings', (data) => {
+        const saved = data as MCPSettings;
+        setTabs((old) => {
+            const expired = old.sessions.filter((session) => session.mcpClient && !session.connected && !keepMCP(session, saved));
+
+            return expired.length ? removeTabs(old, new Set(expired.map((session) => session.id))) : old;
+        });
+    });
+
     const offRequest = onEvent("mcp:request", (data) => setRequests((old) => [...old, data as MCPSession]));
     const offResolved = onEvent("mcp:resolved", (id) => setRequests((old) => old.filter((item) => item.id !== id)));
     const offOpened = onEvent("mcp:opened", (data) => {
-      const { id, host, client } = data as MCPSession;
-      setSessions((old) => [...old, { id, kind: "ssh", host, mcpClient: client, connected: true }]);
-      setActiveSession((active) => active ?? id);
+      setTabs((old) => openMCP(old, data as MCPSession));
     });
     const offInput = onEvent("mcp:input", (id) => {
       setSessions((old) => old.map((session) => session.id === id
@@ -214,17 +298,29 @@ function App() {
       pushTerminalData(event.sessionId, event.data);
     });
     const offClosed = onEvent("terminal:closed", (data) => {
-      const event = data as { sessionId: string; reason: string };
+      const event = data as { sessionId: string; reason: string; keepTab?: boolean };
       if (connectInFlight.current) {
         closedDuringConnect.current.set(event.sessionId, event.reason);
       }
-      setSessions((old) =>
-        old.map((session) =>
-          session.id === event.sessionId
-            ? { ...session, connected: false, reason: event.reason }
-            : session,
-        ),
-      );
+      setTabs((old) => {
+          const session = old.sessions.find((item) => item.id === event.sessionId);
+
+          if (!session || !session.connected) {
+              return old;
+          }
+
+          if (session.mcpClient && !event.keepTab) {
+              return removeTabs(old, new Set([session.id]));
+          }
+
+          const previous = session.mcpClient && session.kind === 'ssh' ? disconnectedMCP(old, session.host) : undefined;
+          const tabs = previous ? removeTabs(old, new Set([previous.id])) : old;
+
+          return {
+              ...tabs,
+              sessions: tabs.sessions.map((item) => item === session ? { ...item, connected: false, reason: event.reason } : item)
+          };
+      });
     });
     const offAccount = onEvent("account:changed", (data) => {
       setAccount(data as AccountStatus);
@@ -246,6 +342,7 @@ function App() {
 
     return () => {
       offOutput();
+      offMCPSettings();
       offRequest();
       offResolved();
       offOpened();
@@ -363,53 +460,47 @@ function App() {
     : "";
 
   const selectSession = (id: string | null) => {
-    setActiveSession(id);
-    setActiveGroupId(null);
+    setTabs((old) => ({ ...old, activeSession: id, activeGroupId: null }));
   };
 
   const selectSplitGroup = (id: string) => {
     const group = splitGroups.find((item) => item.id === id);
     if (!group) return;
-    setActiveSession(
-      group.kind !== "sftp" &&
+    const selected = group.kind !== "sftp" &&
         (activeSession === group.firstId || activeSession === group.secondId)
         ? activeSession
-        : group.firstId,
-    );
-    setActiveGroupId(id);
+        : group.firstId;
+    setTabs((old) => ({ ...old, activeSession: selected, activeGroupId: id }));
   };
 
   const unsplitGroup = (id: string) => {
     const group = splitGroups.find((item) => item.id === id);
     if (!group || group.kind === "sftp") return;
-    setSplitGroups((old) => old.filter((item) => item.id !== id));
-    if (activeGroupId === id) setActiveGroupId(null);
+    setTabs((old) => ({
+        ...old,
+        splitGroups: old.splitGroups.filter((item) => item.id !== id),
+        activeGroupId: old.activeGroupId === id ? null : old.activeGroupId
+    }));
   };
 
-  const closeSplitGroup = (id: string) => {
-    const group = splitGroups.find((item) => item.id === id);
-    if (!group) return;
-    const ids = new Set(
-      [group.firstId, group.secondId].filter((id): id is string => Boolean(id)),
-    );
+  const closeTabs = (ids: Set<string>) => {
     for (const id of ids) {
       if (activeReconnectId.current === id) {
         closedDuringReconnect.current.add(id);
       }
+
       void api.disconnectSession(id).catch(() => {});
       clearTerminal(id);
     }
-    setSessions((old) => old.filter((session) => !ids.has(session.id)));
-    setSplitGroups((old) => old.filter((item) => item.id !== id));
-    if (activeGroupId === id) {
-      const next = sessions.find((session) => !ids.has(session.id));
-      const nextGroup = splitGroups.find(
-        (item) =>
-          item.id !== id &&
-          (item.firstId === next?.id || item.secondId === next?.id),
-      );
-      setActiveSession(next?.id ?? null);
-      setActiveGroupId(nextGroup?.id ?? null);
+
+    setTabs((old) => removeTabs(old, ids));
+  };
+
+  const closeSplitGroup = (id: string) => {
+    const group = splitGroups.find((item) => item.id === id);
+
+    if (group) {
+      closeTabs(new Set([group.firstId, group.secondId].filter((id): id is string => Boolean(id))));
     }
   };
 
@@ -436,19 +527,19 @@ function App() {
     const baseId = activeSession;
     const draggedFirst = side === "left" || side === "top";
     const id = String(++nextGroupId.current);
-    setSplitGroups((old) => [
-      ...old,
-      {
+    const group: SplitGroup = {
         id,
         firstId: draggedFirst ? draggedId : baseId,
         secondId: draggedFirst ? baseId : draggedId,
-        direction:
-          side === "left" || side === "right" ? "horizontal" : "vertical",
-        ratio: 50,
-      },
-    ]);
-    setActiveSession(draggedId);
-    setActiveGroupId(id);
+        direction: side === 'left' || side === 'right' ? 'horizontal' : 'vertical',
+        ratio: 50
+    };
+    setTabs((old) => ({
+        ...old,
+        splitGroups: [...old.splitGroups, group],
+        activeSession: draggedId,
+        activeGroupId: id
+    }));
     setDraggedSessionId(null);
   };
 
@@ -569,8 +660,7 @@ function App() {
                 destinationName: "Choose destination",
               },
             ]);
-            setActiveSession(result.sessionId);
-            setActiveGroupId(groupId);
+            setTabs((old) => ({ ...old, activeSession: result.sessionId!, activeGroupId: groupId }));
           } else {
             selectSession(result.sessionId);
           }
@@ -625,30 +715,8 @@ function App() {
       closeSplitGroup(fileGroup.id);
       return;
     }
-    if (activeReconnectId.current === id) {
-      closedDuringReconnect.current.add(id);
-    }
-    void api.disconnectSession(id).catch(() => {});
-    clearTerminal(id);
-    setSessions((old) => old.filter((session) => session.id !== id));
-    const group = splitGroups.find(
-      (item) => item.firstId === id || item.secondId === id,
-    );
-    if (group && group.kind !== "sftp") {
-      const remainingId = group.firstId === id ? group.secondId : group.firstId;
-      setSplitGroups((old) => old.filter((item) => item.id !== group.id));
-      if (activeGroupId === group.id || activeSession === id) {
-        setActiveGroupId(null);
-        setActiveSession(remainingId);
-      }
-    } else if (activeSession === id) {
-      const next = sessions.find((session) => session.id !== id);
-      const nextGroup = splitGroups.find(
-        (item) => item.firstId === next?.id || item.secondId === next?.id,
-      );
-      setActiveSession(next?.id ?? null);
-      setActiveGroupId(nextGroup?.id ?? null);
-    }
+
+    closeTabs(new Set([id]));
   };
   const saveHost = (host: Host, key?: number) => {
     setHosts((old) =>
@@ -683,8 +751,7 @@ function App() {
     void refreshWorkspace().catch((reason) => setToast(errorText(reason)));
     setEditor((current) => (current?.key === key ? null : current));
     setSelectedGroup(group.id);
-    setActiveSession(null);
-    setActiveGroupId(null);
+    selectSession(null);
     setToast(group.name + " saved");
   };
   const deleteGroup = (id: string) => {
@@ -826,8 +893,7 @@ function App() {
         onNewGroup={() => openGroup()}
         onSelectGroup={(group) => {
           setSelectedGroup(group);
-          setActiveSession(null);
-          setActiveGroupId(null);
+          selectSession(null);
         }}
       />
       <div className="main-area">
@@ -895,7 +961,7 @@ function App() {
             draggedSessionId={draggedSessionId}
             theme={theme}
             reconnectingSessionId={reconnectingSessionId}
-            onFocus={setActiveSession}
+            onFocus={(id) => setTabs((old) => ({ ...old, activeSession: id }))}
             onEdit={editHost}
             onReconnect={startReconnect}
             onFileDestinationChange={(sessionId, name, destinationId) =>

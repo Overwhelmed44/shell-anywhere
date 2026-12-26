@@ -76,6 +76,18 @@ function MCPControls({ status, draft, hosts, changed, onChange, onRegister }: Pr
     }
   };
   return <>
+    <label className='settings-switch-row'>
+        <span>
+            <strong>Keep the last MCP tab until reconnect</strong>
+            <small>A new MCP session replaces the last disconnected tab for that host</small>
+        </span>
+        <input
+            type='checkbox'
+            role='switch'
+            checked={draft.keepTabUntilReconnect ?? false}
+            onChange={(event) => onChange({ ...draft, keepTabUntilReconnect: event.target.checked })}
+        />
+    </label>
     <label className="settings-switch-row">
       <span><strong>Auto-approve connections</strong><small>Skip the approval prompt for new MCP sessions on visible hosts</small></span>
       <input type="checkbox" role="switch" checked={draft.autoApprove} onChange={(e) => onChange({ ...draft, autoApprove: e.target.checked })} />
@@ -107,7 +119,7 @@ function MCPControls({ status, draft, hosts, changed, onChange, onRegister }: Pr
       <div>
         <h4>Codex</h4>
         <p className="settings-hint" role="status">{registered
-          ? "Registered with Codex. Restart the MCP connection in Codex if needed"
+          ? 'Registered with Codex. The next tool call reconnects after you reopen Shell Anywhere'
           : "Register Shell Anywhere using the Codex CLI on this computer"}</p>
       </div>
       <button type="button" className="button primary" disabled={adding || registered} onClick={() => void register()}>
@@ -129,7 +141,7 @@ function MCPControls({ status, draft, hosts, changed, onChange, onRegister }: Pr
       </button>
     </div>
     <p className="settings-hint" role="status">{feedback && <strong>{feedback} · </strong>}
-      {format === "Codex" ? `Run this once in ${path.includes("\\") ? "PowerShell" : "your terminal"} with the Codex CLI installed` : "Add this stdio entry to your client’s MCP configuration"}. Keep Shell Anywhere open while connected
+      {format === "Codex" ? `Run this once in ${path.includes("\\") ? "PowerShell" : "your terminal"} with the Codex CLI installed` : "Add this stdio entry to your client’s MCP configuration"}. Keep Shell Anywhere open while using SSH
     </p>
   </>;
 }

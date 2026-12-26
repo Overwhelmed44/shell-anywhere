@@ -24,11 +24,18 @@ func testClient(t *testing.T, a *App) *mcp.ClientSession {
 		cmd.Stderr = os.Stderr
 		transport = &mcp.CommandTransport{Command: cmd}
 	} else {
-		conn, err := dialMCP(a.configDir)
+		bridge := &mcpBridge{dir: a.configDir}
+		serverSide, clientSide := mcp.NewInMemoryTransports()
+		server, err := newMCPServer(nil, bridge).Connect(t.Context(), serverSide, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		transport = &mcp.IOTransport{Reader: conn, Writer: conn}
+		go func() {
+			server.Wait()
+			bridge.close()
+		}()
+		t.Cleanup(func() { server.Close() })
+		transport = clientSide
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "Test client", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -82,6 +89,9 @@ func TestMCPHostVisibility(t *testing.T) {
 	app := testMCPApp(t)
 	if !app.GetMCPSettings().Settings.AutoApprove {
 		t.Fatal("auto-approval should default to on")
+	}
+	if app.GetMCPSettings().Settings.KeepTabUntilReconnect {
+		t.Fatal("disconnected tabs should close by default")
 	}
 	app.hosts = []Host{{ID: "first"}, {ID: "second"}}
 	if err := app.SaveMCPSettings(MCPSettings{Enabled: true}); err != nil {
@@ -158,6 +168,38 @@ func TestMCPRegisterCodex(t *testing.T) {
 	}
 }
 
+func TestMCPReconnect(t *testing.T) {
+	app := testMCPApp(t)
+	client := testClient(t, app)
+	if tools, err := client.ListTools(t.Context(), nil); err != nil || len(tools.Tools) != 4 {
+		t.Fatalf("tools before desktop startup: %v, %v", tools, err)
+	}
+	callMCP(t, client, "list_hosts", struct{}{}, true)
+	app.hosts = []Host{{ID: "first"}}
+	if err := app.SaveMCPSettings(MCPSettings{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if out := callMCP(t, client, "list_hosts", struct{}{}, false); !strings.Contains(out, "first") {
+		t.Fatal(out)
+	}
+
+	app.stopMCP()
+	app.startMCP()
+	if out := callMCP(t, client, "list_hosts", struct{}{}, false); !strings.Contains(out, "first") {
+		t.Fatal(out)
+	}
+	if err := app.SaveMCPSettings(MCPSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	callMCP(t, client, "list_hosts", struct{}{}, true)
+	if err := app.SaveMCPSettings(MCPSettings{Enabled: true, HiddenHosts: []string{"personal/first"}}); err != nil {
+		t.Fatal(err)
+	}
+	if out := callMCP(t, client, "list_hosts", struct{}{}, false); out != `{"hosts":[]}` {
+		t.Fatal(out)
+	}
+}
+
 func TestMCPInteractive(t *testing.T) {
 	app := testMCPApp(t)
 	var allow atomic.Bool
@@ -186,13 +228,17 @@ func TestMCPInteractive(t *testing.T) {
 	if app.GetMCPSettings().Settings.Enabled {
 		t.Fatal("MCP enabled by default")
 	}
-	settings := MCPSettings{Enabled: true, AutoApprove: false, HiddenHosts: []string{"personal/" + hidden.ID}}
+	settings := MCPSettings{
+		Enabled: true, AutoApprove: false, KeepTabUntilReconnect: true,
+		HiddenHosts: []string{"personal/" + hidden.ID},
+	}
 	if err := app.SaveMCPSettings(settings); err != nil {
 		t.Fatal(err)
 	}
 	app.stopMCP()
 	app.startMCP()
-	if status := app.GetMCPSettings(); !status.Settings.Enabled || status.Error != "" || !slices.Equal(status.Settings.HiddenHosts, settings.HiddenHosts) {
+	if status := app.GetMCPSettings(); !status.Settings.Enabled || !status.Settings.KeepTabUntilReconnect ||
+		status.Error != "" || !slices.Equal(status.Settings.HiddenHosts, settings.HiddenHosts) {
 		t.Fatal(status)
 	}
 	client := testClient(t, app)
@@ -248,11 +294,11 @@ func TestMCPInteractive(t *testing.T) {
 		}
 		return ""
 	}
-	expectClosed := func(id string) {
+	expectClosed := func(id string, keepTab bool) {
 		t.Helper()
 		select {
 		case event := <-closed:
-			if event.SessionID != id {
+			if event.SessionID != id || event.KeepTab != keepTab {
 				t.Fatal(event)
 			}
 		case <-time.After(3 * time.Second):
@@ -289,10 +335,10 @@ func TestMCPInteractive(t *testing.T) {
 		t.Fatal(out)
 	}
 	callMCP(t, client, "disconnect", sessionArgs{id}, false)
-	expectClosed(id)
+	expectClosed(id, true)
 	id = connect()
 	app.DisconnectSession(id)
-	expectClosed(id)
+	expectClosed(id, true)
 	if out := callMCP(t, client, "interact", interactArgs{SessionID: id}, false); !strings.Contains(out, `"connected":false`) {
 		t.Fatal(out)
 	}
@@ -300,14 +346,14 @@ func TestMCPInteractive(t *testing.T) {
 	if err := app.SaveMCPSettings(MCPSettings{Enabled: true, HiddenHosts: []string{"personal/" + h.ID}}); err != nil {
 		t.Fatal(err)
 	}
-	expectClosed(id)
+	expectClosed(id, false)
 	callMCP(t, client, "interact", interactArgs{SessionID: id}, true)
 	if err := app.SaveMCPSettings(settings); err != nil {
 		t.Fatal(err)
 	}
 	id = connect()
 	client.Close()
-	expectClosed(id)
+	expectClosed(id, true)
 	if err := app.SaveMCPSettings(MCPSettings{}); err != nil {
 		t.Fatal(err)
 	}

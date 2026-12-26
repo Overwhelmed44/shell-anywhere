@@ -5,7 +5,12 @@ import type { AppSettings } from "./settings";
 import type { DockerOverview, DockerDetails, DockerLogs, DockerAction } from "./docker";
 
 export type LocalShellOption = { id: LocalShell; name: string };
-export type MCPSettings = { enabled: boolean; autoApprove: boolean; hiddenHosts: string[] };
+export type MCPSettings = {
+    enabled: boolean;
+    autoApprove: boolean;
+    keepTabUntilReconnect: boolean;
+    hiddenHosts: string[];
+};
 export type MCPStatus = { settings: MCPSettings; executable: string; error: string };
 export type MCPSession = { id: string; host: Host; client: string };
 

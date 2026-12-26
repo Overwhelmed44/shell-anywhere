@@ -14,29 +14,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// --mcp is a byte relay. Only the running desktop process handles credentials,
-// policy, approval and SSH. No TCP listener or second copy of the vault.
-func bridgeMCP() error {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return err
-	}
-	conn, err := dialMCP(filepath.Join(base, configDirectory))
-	if err != nil {
-		return errors.New("open Shell Anywhere and enable MCP in Settings")
-	}
-	defer conn.Close()
-	done := make(chan error, 2)
-	go func() { _, err := io.Copy(conn, os.Stdin); done <- err }()
-	go func() { _, err := io.Copy(os.Stdout, conn); done <- err }()
-	return <-done
-}
-
 // Separate from AppSettings: access grants must never be synced.
 type MCPSettings struct {
-	Enabled     bool     `json:"enabled"`
-	AutoApprove bool     `json:"autoApprove"`
-	HiddenHosts []string `json:"hiddenHosts"` // workspace/host
+	Enabled               bool     `json:"enabled"`
+	AutoApprove           bool     `json:"autoApprove"`
+	KeepTabUntilReconnect bool     `json:"keepTabUntilReconnect"`
+	HiddenHosts           []string `json:"hiddenHosts"` // workspace/host
 }
 
 func defaultMCPSettings() MCPSettings {
@@ -143,6 +126,8 @@ func (a *App) serveMCPClient(parent context.Context, conn net.Conn) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	defer conn.Close()
+	stopRead := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stopRead()
 	peer := &mcpPeer{app: a, ctx: ctx, sessions: make(map[string]*mcpTerminal)}
 	// Close SSH immediately on transport loss, including a blocked PTY write.
 	stop := context.AfterFunc(ctx, peer.close)
@@ -153,16 +138,16 @@ func (a *App) serveMCPClient(parent context.Context, conn net.Conn) {
 	}()
 	// Cancel outstanding approval and read waits as soon as the client exits.
 	reader := &mcpReader{conn, cancel}
-	_ = peer.server().Run(ctx, &mcp.IOTransport{Reader: reader, Writer: conn})
+	_ = newMCPServer(peer, nil).Run(ctx, &mcp.IOTransport{Reader: reader, Writer: conn})
 }
 
 type mcpReader struct {
-	net.Conn
+	io.ReadCloser
 	cancel context.CancelFunc
 }
 
 func (r *mcpReader) Read(p []byte) (int, error) {
-	n, err := r.Conn.Read(p)
+	n, err := r.ReadCloser.Read(p)
 	if err != nil {
 		r.cancel()
 	}
@@ -234,6 +219,7 @@ func (a *App) SaveMCPSettings(settings MCPSettings) error {
 		}
 	}
 	a.mu.Unlock()
+	a.emit("mcp:settings", settings)
 	for _, id := range revoke {
 		a.DisconnectSession(id)
 	}
